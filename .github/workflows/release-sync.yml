@@ -1,0 +1,117 @@
+# When dunkman/Basalt-Ampere publishes a new versioned release, rebuild it
+# in this fork with the fork's defaults (six models, sm_86, RUNPATH ON).
+#
+# Daily poll of upstream releases/latest; when the tag moves past
+# .github/last-upstream-release, this merges upstream ampere-sm86 into the
+# fork, mirrors it to main, and creates a draft release with the same tag
+# here -- which triggers .github/workflows/release.yml, attaching the fork's
+# own archives to it. A failed sync opens one `release-sync` issue.
+name: release-sync
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: 'Upstream release tag to build (default: latest)'
+        required: false
+        default: ''
+      force:
+        description: 'Rebuild even if this tag is already synced'
+        required: false
+        default: 'false'
+        type: choice
+        options: ['false', 'true']
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: release-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: dunkman/Basalt-Ampere
+  UPSTREAM_BRANCH: ampere-sm86
+  ISSUE_LABEL: release-sync
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      INPUT_TAG: ${{ inputs.upstream_tag }}
+      FORCE: ${{ inputs.force }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ampere-sm86
+          fetch-depth: 0
+
+      - name: Resolve latest upstream release tag
+        id: check
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          else
+            tag=$(gh api "repos/$UPSTREAM_REPO/releases/latest" --jq .tag_name)
+          fi
+          last=$(cat .github/last-upstream-release 2>/dev/null || true)
+          echo "upstream latest = $tag; last synced = ${last:-<none>}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$tag" = "$last" ] && [ "$FORCE" != "true" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Merge upstream branch, record tag, open fork release
+        if: steps.check.outputs.changed == 'true'
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name  "hermes-carpet"
+          git config user.email "hermes-carpet@users.noreply.github.com"
+          git remote add upstream "https://github.com/$UPSTREAM_REPO" || true
+          git fetch -q upstream "$UPSTREAM_BRANCH"
+          git fetch -q --tags upstream
+          git merge -q --no-edit FETCH_HEAD -m "release-sync: merge upstream $UPSTREAM_BRANCH for $TAG" || true
+          echo "$TAG" > .github/last-upstream-release
+          git add .github/last-upstream-release
+          git commit -m "release-sync: synced upstream $TAG" || echo "state unchanged"
+          git push origin HEAD:ampere-sm86
+          git branch -f main HEAD
+          git push -f origin main
+          # Draft release with the same tag: triggers release.yml, which
+          # builds the fork's archives (six models, RUNPATH ON) and attaches
+          # them; the last job publishes it.
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Basalt-Ampere $TAG" --notes "Fork build of [$UPSTREAM_REPO@$TAG](https://github.com/$UPSTREAM_REPO/releases/tag/$TAG) with fork defaults (six models, sm_86, RUNPATH ON)." --draft
+          fi
+
+  report-failure:
+    needs: sync
+    if: always() && needs.sync.result == 'failure'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Open or comment on the release-sync issue
+        run: |
+          set -euo pipefail
+          gh label create "$ISSUE_LABEL" --repo "$GITHUB_REPOSITORY" --color d93f0b \
+            --description "Automated upstream release sync needs attention" 2>/dev/null || true
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          body=$(printf 'The release-sync failed.\n\nRun: %s\n\nResolve the conflict on `ampere-sm86`, then re-dispatch this workflow.\n' "$run_url")
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label "$ISSUE_LABEL" --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else gh issue create --repo "$GITHUB_REPOSITORY" --label "$ISSUE_LABEL" --title "Release-sync failing" --body "$body"; fi
