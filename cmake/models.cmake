@@ -5,11 +5,11 @@
 # Every model that ships: the architecture ids, as `general.architecture` names them.
 set(BASALT_BUILTIN_MODELS qwen4exp deepseek41 qwen35 qwen35moe hy4flash inkling2 ernie55 gemma4 glm5next mistral5 museglimmer)
 
-# BASALT_MODELS defaults to "all", which follows BASALT_BUILTIN_MODELS, so a build folder picks up a model added later. The
-# cache keeps the word, not the list: a list would stay in the folder and leave every newer model out. A folder that
-# already holds a value keeps it.
-set(BASALT_MODELS all CACHE STRING
-    "Models to build: all (the default), or a semicolon list from: ${BASALT_BUILTIN_MODELS}")
+# BASALT_MODELS defaults to the six models this fork targets (deepseek41,
+# qwen4exp, museglimmer, glm5next, gemma4, mistral5); "all" follows
+# BASALT_BUILTIN_MODELS. The cache keeps the word/list, not the resolved list.
+set(BASALT_MODELS "deepseek41;qwen4exp;museglimmer;glm5next;gemma4;mistral5" CACHE STRING
+    "Models to build: this fork's six (the default), all, or a semicolon list from: ${BASALT_BUILTIN_MODELS}")
 string(REPLACE ";" ", " _basalt_valid "${BASALT_BUILTIN_MODELS}")
 if(NOT BASALT_MODELS)
   message(FATAL_ERROR "BASALT_MODELS is empty: leave it out to build every model, or give a semicolon list from: "
