@@ -48,11 +48,11 @@ jobs:
           git config user.name  "hermes-carpet"
           git config user.email "hermes-carpet@users.noreply.github.com"
           git remote add upstream "https://github.com/$UPSTREAM_REPO" || true
-          git fetch -q upstream "$UPSTREAM_BRANCH"
-          if git merge-base --is-ancestor FETCH_HEAD HEAD; then
-            echo "already up to date (upstream ${FETCH_HEAD:0:12} in HEAD)"; exit 0
+          git fetch -q upstream "$UPSTREAM_BRANCH:refs/remotes/upstream/$UPSTREAM_BRANCH"
+          if git merge-base --is-ancestor "refs/remotes/upstream/$UPSTREAM_BRANCH" HEAD; then
+            echo "already up to date (upstream $(git rev-parse --short refs/remotes/upstream/$UPSTREAM_BRANCH) in HEAD)"; exit 0
           fi
-          git merge -q --no-edit FETCH_HEAD -m "autoupdate: merge upstream $UPSTREAM_BRANCH (${FETCH_HEAD:0:12})"
+          git merge -q --no-edit "refs/remotes/upstream/$UPSTREAM_BRANCH" -m "autoupdate: merge upstream $UPSTREAM_BRANCH ($(git rev-parse --short refs/remotes/upstream/$UPSTREAM_BRANCH))"
           git push origin HEAD:ampere-sm86
           # main mirrors ampere-sm86 (the autoupdate branch), same commit
           git branch -f main HEAD
