@@ -1,0 +1,77 @@
+# Auto-apply parent commits to this fork.
+#
+# The fork's work lives on `ampere-sm86` (the branch the parent's releases are
+# tagged from) and `main` is its mirror. This workflow merges upstream
+# `ampere-sm86` into both, daily, so the fork never drifts: fork commits stay
+# on top (merge, not rebase, so history is preserved), and a failed merge
+# opens (or comments on) one issue labelled `autoupdate`.
+name: autoupdate
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: autoupdate
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: dunkman/Basalt-Ampere
+  UPSTREAM_BRANCH: ampere-sm86
+  ISSUE_LABEL: autoupdate
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ampere-sm86
+          fetch-depth: 0
+
+      - name: Merge upstream ampere-sm86 into the fork
+        id: merge
+        run: |
+          set -euo pipefail
+          git config user.name  "hermes-carpet"
+          git config user.email "hermes-carpet@users.noreply.github.com"
+          git remote add upstream "https://github.com/$UPSTREAM_REPO" || true
+          git fetch -q upstream "$UPSTREAM_BRANCH"
+          if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            echo "already up to date (upstream ${FETCH_HEAD:0:12} in HEAD)"; exit 0
+          fi
+          git merge -q --no-edit FETCH_HEAD -m "autoupdate: merge upstream $UPSTREAM_BRANCH (${FETCH_HEAD:0:12})"
+          git push origin HEAD:ampere-sm86
+          # main mirrors ampere-sm86 (the autoupdate branch), same commit
+          git branch -f main HEAD
+          git push -f origin main
+
+  report-failure:
+    needs: sync
+    if: always() && needs.sync.result == 'failure'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Open or comment on the autoupdate issue
+        run: |
+          set -euo pipefail
+          gh label create "$ISSUE_LABEL" --repo "$GITHUB_REPOSITORY" --color d93f0b \
+            --description "Automated upstream sync needs attention" 2>/dev/null || true
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          body=$(printf 'The autoupdate failed to merge upstream `%s` into the fork.\n\nRun: %s\n\nResolve the conflict on `ampere-sm86`, then re-dispatch this workflow.\n' "$UPSTREAM_BRANCH" "$run_url")
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label "$ISSUE_LABEL" --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else gh issue create --repo "$GITHUB_REPOSITORY" --label "$ISSUE_LABEL" --title "Autoupdate failing (upstream $UPSTREAM_BRANCH)" --body "$body"; fi
