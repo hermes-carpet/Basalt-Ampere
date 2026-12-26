@@ -108,7 +108,7 @@ jobs:
       # (-DBASALT_MODELS=deepseek41;...) legitimately registers fewer models.
       - name: Every selected model is in the build
         run: |
-          want=$(sort build/generated/builtin_models.txt)
+          want=$(tr -d '\r' < build/generated/builtin_models.txt | sort)
           have=$(tr -d '\r' < build/generated/builtin_models.inc | sed -n 's/^BASALT_BUILT_MODEL(\(.*\))$/\1/p' | sort)
           if [ -z "$want" ] || [ "$want" != "$have" ]; then
             echo "the build registers [${have//$'\n'/ }], not the selected models [${want//$'\n'/ }]" >&2
