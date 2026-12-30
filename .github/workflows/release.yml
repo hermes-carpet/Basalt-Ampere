@@ -58,6 +58,10 @@ jobs:
 
   build:
     needs: changelog
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -80,7 +84,7 @@ jobs:
       - uses: ./.github/actions/toolchain
         with:
           cuda-version: ${{ matrix.cuda_version || env.CUDA_VERSION }}
-          cache-key: ${{ matrix.os }}
+          cache-key: ${{ matrix.os }}-sm${{ matrix.cuda_arch }}
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
@@ -116,7 +120,31 @@ jobs:
         run: cmake --build build -j "$(nproc)"
 
       - name: Package
-        run: python tools/package_release.py --tag "$TAG" --platform "${{ matrix.platform }}" --out dist
+        run: |
+          if [ "${{ matrix.platform }}" = "linux-x64-sm80" ] && ! grep -q "linux-x64-sm80" tools/package_release.py; then
+            python tools/package_release.py --tag "$TAG" --platform linux-x64 --out dist
+            mv "dist/basalt-${TAG}-linux-x64.tar.gz" "dist/basalt-${TAG}-linux-x64-sm80.tar.gz"
+          else
+            python tools/package_release.py --tag "$TAG" --platform "${{ matrix.platform }}" --out dist
+          fi
+
+      # The attestation names the run's commit as the source. A rebuild started from main with an older tag builds another
+      # one, so its archives go out without an attestation; start it with `--ref <tag>` to get one.
+      - name: Compare the built commit with the run's
+        id: source
+        run: |
+          built=$(git rev-parse HEAD)
+          if [ "$built" = "$GITHUB_SHA" ]; then
+            echo "attest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::built $built, but the run is on $GITHUB_SHA: no provenance attestation (start the rebuild with --ref $TAG)"
+          fi
+
+      - name: Attest build provenance
+        if: steps.source.outputs.attest == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "dist/*"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

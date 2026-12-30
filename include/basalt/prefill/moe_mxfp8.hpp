@@ -64,6 +64,7 @@ struct Product {
     int n = 0;                          ///< number of experts (<= 1024)
     const void* act = nullptr;          ///< MXFP8 activation planes (act_bytes(act_rows, w_cols))
     int64_t act_rows = 0;               ///< rows in `act` (tokens for GATHER, pairs otherwise)
+    const int32_t* act_base = nullptr;  ///< without ids: *act_base is the pair `act`'s first row holds (null: 0)
     const int32_t* bounds = nullptr;    ///< [n + 1] expert row bounds
     const int32_t* blk_off = nullptr;   ///< [n + 1]: plan_blocks (128-row blocks), or plan_blocks_w4 (kBlockTokensW4) for w_mxfp4
     int64_t blocks = 0;                 ///< max GEMM blocks: max_blocks(pairs, n), or max_blocks_w4 (w_mxfp4)
@@ -85,9 +86,11 @@ struct Product {
     bool colmajor_w4 = false;
     /// The plain product's rows through the squared ReLU with a tanh soft clamp, h = max(c tanh(y / c), 0)^2 (c =
     /// relu2_cap), rounded into MXFP8 activation planes of `relu2_rows` rows of w_rows values (act_bytes(relu2_rows,
-    /// w_rows)) in place of dst: the same planes as the FP32 rows followed by quantize_tokens.
+    /// w_rows)) in place of dst. Uses hardware tanh.approx.f32 (matching the SwiGLU softcap epilogue, within 1 E4M3 ulp
+    /// of FP32 tanhf followed by quantize_tokens).
     void* relu2_act = nullptr;
     int64_t relu2_rows = 0;
+    const int32_t* relu2_base = nullptr;   ///< without dst_ids: *relu2_base is the row relu2_act's first row holds (null: 0)
     float relu2_cap = 0.0f;
     /// Resident MXFP4 768 x 4096 down weights in 64-row sectors. Plain product without GATHER, exclusive of colmajor_w4.
     bool down_sectors = false;

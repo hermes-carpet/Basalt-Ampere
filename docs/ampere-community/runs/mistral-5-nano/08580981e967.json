@@ -1,0 +1,38 @@
+{
+  "submitter": "dunkman",
+  "date": "2026-12-29",
+  "commit": "f87b2c9bad",
+  "engine_version": "0.12.0",
+  "preset": "community-1",
+  "model": "Mistral-5-Nano",
+  "gpus": [
+    {
+      "name": "RTX 3090",
+      "vram_gib": 24,
+      "power_w": 400,
+      "pcie": "4.0 x4",
+      "h2d_gbps": 6.7,
+      "sm_mhz": 2010,
+      "mem_mhz": 9501
+    }
+  ],
+  "ram_gib": 62,
+  "cpu": "13th Gen Intel Core i7-13700, 16 cores",
+  "ram_gbps": 80.4,
+  "os": "Linux",
+  "quant": "MXFP4",
+  "kv": "int8",
+  "prefill_16k_tps": 2508.6,
+  "prefill_64k_tps": 4315.6,
+  "decode_tps": 387.4,
+  "decode_conv_tps": 162.0,
+  "decode_struct_tps": 673.9,
+  "decode_prose_tps": 172.3,
+  "accept_conv_pct": 48.0,
+  "accept_struct_pct": 96.4,
+  "accept_prose_pct": 46.0,
+  "draft_len_conv": 1.9,
+  "draft_len_struct": 13.5,
+  "draft_len_prose": 1.7,
+  "engine_args": "--gpu 0 --max-context 59375 --kv int8"
+}

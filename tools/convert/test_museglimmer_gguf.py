@@ -1,7 +1,9 @@
 """GGUF block layout, folded norms and the DFlash tap columns, independent of a downloaded checkpoint."""
+import json
 import pathlib
 import sys
 import tempfile
+import types
 import unittest
 from unittest.mock import patch
 
@@ -120,51 +122,41 @@ class GlimmerBlocks(unittest.TestCase):
         self.plan.norm(self.src, "norm", 32)
         self.assertEqual(self.data(), self.norm.tobytes())
 
-    def test_shared_pack_writer(self):
-        """Both Muse Glimmer converters write through checkpoint_museglimmer.write_pack."""
-        import json
-        import time
+    def test_build_writes_the_pack(self):
+        # The whole route to a file: the plan's tensors, through the writer it shares with the checkpoint converter.
+        import tokenizer
+        from convert_job import Job
+        out = self.file.with_name("tiny.basalt")
+        a = types.SimpleNamespace(gguf=[self.file], drafter=None, mmproj=None, verify=None, out=out, name="tiny",
+                                  force=False)
 
-        import checkpoint_museglimmer as MG
-        from model_file import ModelFile
+        def plan(src, name):
+            self.plan.sources, self.plan.kv = [src], {"general.name": name}
+            self.plan.matrix(src, "q", 256, 256)
+            self.plan.norm(src, "norm", 32)
+            return self.plan
 
-        out = self.file.with_name("shared.basalt")
+        def files(kv, to):
+            (to / "tokenizer").mkdir()
+            (to / "tokenizer" / "kv.json").write_text(json.dumps(kv))
 
-        class A:
-            pass
+        def die(message):
+            raise AssertionError(message)
 
-        a = A()
-        a.out = str(out)
-        a.force = True
-
-        class Job:
-            def __init__(self, writer):
-                self.writer, self.rows, self.t0 = writer, [], time.time()
-
-            def file(self, name, path):
-                self.bytes(name, path.read_bytes())
-
-            def bytes(self, name, data):
-                self.writer.add_parts(name, [data], 4096)
-                self.rows.append(name)
-
-            def _report(self, *args):
-                pass
-
-        def extract(kv, tmp):
-            folder = tmp / "tokenizer"
-            folder.mkdir(parents=True, exist_ok=True)
-            (folder / "tokenizer.json").write_bytes(b"{}")
-
-        items = [("norm.weight", "F32", 0, [2], 8, lambda: b"12345678", "as_stored")]
-        with patch("tokenizer.extract_metadata", extract):
-            MG.write_pack(a, Job, lambda msg: self.fail(msg), {"tokenizer.ggml.tokens": ["a"]}, items,
-                          lambda tens: {"name": "test", "tensors": tens})
-        pack = ModelFile(str(out))
-        self.assertEqual(set(pack.names()), {"tokenizer/tokenizer.json", "gguf", "meta"})
-        meta = json.loads(pack.read("meta"))
-        self.assertEqual(meta["tensors"]["norm.weight"]["bytes"], 8)
-        self.assertEqual(pack.read("gguf"), b"12345678")
+        with patch.object(mg, "Plan", plan), patch.object(tokenizer, "extract_metadata", files):
+            mg.build(a, Job, lambda path: "0", die)
+        m = mg.ModelFile(out)
+        meta = json.loads(m.read("meta"))
+        self.assertEqual((meta["arch"], set(meta["tensors"])), ("museglimmer", {"q", "norm"}))
+        self.assertEqual(meta["gguf_kv"], {"general.name": "tiny"})
+        self.assertEqual(json.loads(m.read("tokenizer/kv.json")), {"general.name": "tiny"})
+        data = m.read("gguf")
+        for name, raw in (("q", self.q.tobytes()), ("norm", self.norm.tobytes())):
+            t = meta["tensors"][name]
+            entry = next(i for i in self.plan.items if i[0] == name)
+            self.assertEqual((t["type"], t["type_id"], t["shape"], t["bytes"], t["how"]),
+                             (entry[1], entry[2], [int(x) for x in entry[3]], entry[4], entry[6]))
+            self.assertEqual(bytes(data[t["offset"]:t["offset"] + t["bytes"]]), raw)
 
     def test_reject_wrong_shape_type_and_truncation(self):
         del self.src.ts["nv.scale"]

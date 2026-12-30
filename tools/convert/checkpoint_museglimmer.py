@@ -404,14 +404,29 @@ def model_kv(ck: Checkpoint, g: Geometry, name: str, dg=None, vck: Checkpoint | 
     return kv
 
 
-def write_pack(a, Job, die, kv, items, metadata):
-    """Write the gguf and meta sections of a Muse Glimmer pack atomically.
+def build(a, Job, fingerprint, die) -> None:
+    out = pathlib.Path(a.out)
+    if out.exists() and not a.force:
+        die(f"{out} exists (use --force to overwrite)")
+    try:
+        ck = Checkpoint(a.checkpoint)
+        g = Geometry(ck)
+        dck = Checkpoint(a.drafter, single=True) if D.present(a) else None
+        vck = Checkpoint(a.vision_from) if getattr(a, "vision_from", None) else None
+        plan = Plan(ck, g, dck, vck)
+        name = a.name or ("Muse Glimmer 1.5 30B MXFP8" if g.mx8 else "Muse Glimmer 1.5 30B NVFP4")
+        kv = model_kv(ck, g, name, plan.dg, vck)
+    except S.ConvertError as e:
+        die(str(e))
+    items = [(it[0], it[1], TYPE_ID[it[1]], it[2], Plan.type_bytes(it[1], it[2]),
+              lambda it=it: plan.tensor_bytes(it), it[4]) for it in plan.items]
+    write_pack(a, Job, die, kv, items,
+               lambda tens: meta_json(a, ck, kv, tens, name, fingerprint, dck, g.mx8, plan.vck))
 
-    Each item is ``(name, type_name, type_id, shape, size, stream_fn, how)`` where ``stream_fn()``
-    returns a bytes-like object or a ``model_file.Stream`` of exactly ``size`` bytes.
-    ``metadata(tensors)`` builds the complete meta dict once the tensor offsets are known.
-    Shared by the NVFP4/MXFP8 checkpoint converter and the native GGUF converter.
-    """
+
+def write_pack(a, Job, die, kv, items, metadata) -> None:
+    """Write a pack of `items` (name, type name, type id, shape, bytes, a function giving the data, how it was made);
+    `metadata` makes the pack's meta from the tensor table.  museglimmer_gguf.py writes through this too."""
     import tokenizer
     out = pathlib.Path(a.out)
     partial, w = S.stage_pack(out)

@@ -61,6 +61,15 @@ int main() {
         check(f.problem && has(f.text, "compute capability 12.0") && has(f.text, "found GPU 1 RTX 4090 (8.9)"),
               "an Ada card alone: a problem naming what was found");
     }
+    check(!check_gpus({b5090, b4090}, true, 89).problem, "an 8.9 build takes the RTX 4090 beside a 12.0 card");
+    {
+        const Finding none = check_gpus({}, true, 89), wrong = check_gpus({b5090}, true, 89);
+        check(none.problem && has(none.text, "no GPU is visible") && has(none.text, "Ada Lovelace") &&
+                  has(none.text, "compute capability 8.9") && !has(none.text, "Blackwell"), "an 8.9 build with no card visible names the GPU it needs");
+        check(wrong.problem && has(wrong.text, "found GPU 0 RTX 5090 (12.0)") && has(wrong.text, "Ada Lovelace") &&
+                  has(wrong.text, "compute capability 8.9") && !has(wrong.text, "Blackwell"),
+              "an 8.9 build with a 12.0 card alone: what was found and what it needs");
+    }
     check(check_gpus({b5090}, true, 121).problem, "a 12.1 build refuses a 12.0 card");
     check(!check_gpus({spark}, true, 121).problem, "a 12.1 build takes the GB10");
     {
@@ -99,6 +108,18 @@ int main() {
         check(!f.problem && f.warn && has(f.text, "64 GiB total") && has(f.text, "4 GiB available"), "low available RAM: a warning");
         check(!check_ram(65536, 40000).warn, "plenty of RAM: no warning");
         check(!check_ram(65536, 0).warn && has(check_ram(65536, 0).text, "unknown"), "RAM unreadable: no warning, says unknown");
+    }
+    {
+        const Finding low = check_commit(10240, 16384);
+        check(!low.problem && low.warn && low.id == "commit" && has(low.text, "10 GiB free") &&
+                  has(low.text, "page file"),
+              "low commit charge: a warning naming the page file");
+        const Finding tight_for_vram = check_commit(24576, 32768);
+        check(!tight_for_vram.problem && tight_for_vram.warn && tight_for_vram.id == "commit",
+              "commit charge below 1.25x VRAM: a warning");
+        const Finding ok = check_commit(65536, 32768);
+        check(!ok.problem && !ok.warn && ok.id == "commit" && has(ok.text, "64 GiB free"),
+              "plenty of commit charge: no warning");
     }
     {
         MachineReport r;
